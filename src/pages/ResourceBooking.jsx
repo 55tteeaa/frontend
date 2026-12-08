@@ -14,6 +14,7 @@ const WEEK_DAYS = [
 ];
 
 const HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16];
+const MAX_BOOKING_HOURS = 4;
 
 export default function ResourceBooking() {
   const { id } = useParams();
@@ -21,7 +22,7 @@ export default function ResourceBooking() {
 
   const [resource, setResource] = useState(null);
   const [occupiedSlots, setOccupiedSlots] = useState([]);
-  const [selectedSlot, setSelectedSlot] = useState({ date: '2026-10-28', hour: 10 });
+  const [selectedSlot, setSelectedSlot] = useState(null);
   const [purpose, setPurpose] = useState(
     'Antrenarea unui model de învățare automată pentru proiectul de disertație.'
   );
@@ -47,8 +48,25 @@ export default function ResourceBooking() {
     );
   };
 
+  const availableDurations = selectedSlot
+    ? Array.from(
+        {
+          length: Math.min(
+            MAX_BOOKING_HOURS,
+            resource.maxHours,
+            HOURS.length - HOURS.indexOf(selectedSlot.hour)
+          ),
+        },
+        (_, index) => index + 1
+      ).filter((duration) =>
+        Array.from({ length: duration }, (_, index) => selectedSlot.hour + index).every(
+          (hour) => !isOccupied(selectedSlot.date, hour)
+        )
+      )
+    : [];
+
   const handleConfirm = async () => {
-    if (!selectedSlot) return;
+    if (!selectedSlot || !availableDurations.includes(selectedSlot.duration)) return;
     setSubmitting(true);
     setFeedback(null);
     try {
@@ -58,7 +76,7 @@ export default function ResourceBooking() {
           resourceId: id,
           date: selectedSlot.date,
           startHour: selectedSlot.hour,
-          endHour: selectedSlot.hour + 1,
+          endHour: selectedSlot.hour + selectedSlot.duration,
           purpose,
         }),
       });
@@ -151,10 +169,39 @@ export default function ResourceBooking() {
                 <strong className="text-slate-900">{formatRoDate(selectedSlot.date)}</strong>, ora{' '}
                 <strong className="text-slate-900">
                   {String(selectedSlot.hour).padStart(2, '0')}:00–
-                  {String(selectedSlot.hour + 1).padStart(2, '0')}:00
+                  {String(selectedSlot.hour + selectedSlot.duration).padStart(2, '0')}:00
                 </strong>
-                .
+                {' '}({selectedSlot.duration} {selectedSlot.duration === 1 ? 'oră' : 'ore'}).
               </p>
+
+              <div className="mt-4">
+                <label
+                  htmlFor="booking-duration"
+                  className="block text-xs font-semibold text-slate-700 mb-1.5"
+                >
+                  Durata rezervării
+                </label>
+                <select
+                  id="booking-duration"
+                  value={selectedSlot.duration}
+                  onChange={(event) =>
+                    setSelectedSlot((current) => ({
+                      ...current,
+                      duration: Number(event.target.value),
+                    }))
+                  }
+                  className="w-full p-3 rounded-xl border border-slate-200 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#1D1464]/20 focus:border-[#1D1464]"
+                >
+                  {availableDurations.map((duration) => (
+                    <option key={duration} value={duration}>
+                      {duration} {duration === 1 ? 'oră' : 'ore'}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Maximum {Math.min(MAX_BOOKING_HOURS, resource.maxHours)} ore per rezervare.
+                </p>
+              </div>
 
               <div className="mt-4">
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -270,7 +317,9 @@ export default function ResourceBooking() {
                       const isWeekend = day.label === 'Sâmbătă' || day.label === 'Duminică';
                       const occupied = isOccupied(day.date, hour);
                       const selected =
-                        selectedSlot?.date === day.date && selectedSlot?.hour === hour;
+                        selectedSlot?.date === day.date &&
+                        hour >= selectedSlot.hour &&
+                        hour < selectedSlot.hour + selectedSlot.duration;
 
                       if (isWeekend) {
                         return (
@@ -300,7 +349,9 @@ export default function ResourceBooking() {
                             className="h-9 rounded-lg bg-[#1D1464] text-white text-[10px] font-semibold flex flex-col items-center justify-center leading-tight shadow-sm"
                           >
                             <span>
-                              {String(hour).padStart(2, '0')}:00–{String(hour + 1).padStart(2, '0')}:00
+                              {hour === selectedSlot.hour
+                                ? `${String(selectedSlot.hour).padStart(2, '0')}:00–${String(selectedSlot.hour + selectedSlot.duration).padStart(2, '0')}:00`
+                                : `${String(hour).padStart(2, '0')}:00–${String(hour + 1).padStart(2, '0')}:00`}
                             </span>
                             <span className="text-[9px] text-indigo-200">Selectat</span>
                           </button>
@@ -310,7 +361,7 @@ export default function ResourceBooking() {
                       return (
                         <button
                           key={day.date}
-                          onClick={() => setSelectedSlot({ date: day.date, hour })}
+                          onClick={() => setSelectedSlot({ date: day.date, hour, duration: 1 })}
                           className="h-9 rounded-lg bg-white border border-slate-200 hover:border-[#1D1464] hover:bg-[#EEF0FF]/40 transition"
                           title={`Rezervă ${day.label}, ${hour}:00`}
                         />
