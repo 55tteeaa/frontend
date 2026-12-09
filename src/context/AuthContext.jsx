@@ -3,44 +3,94 @@ import { apiFetch } from '../api/client';
 
 const AuthContext = createContext(null);
 
+function saveSession({ token, user }) {
+  localStorage.setItem('campus_token', token);
+  localStorage.setItem('campus_user', JSON.stringify(user));
+  return user;
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [availableUsers, setAvailableUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState('');
 
-  const loginAs = async (email) => {
-    const res = await apiFetch('/auth/login', {
+  const login = async (email, password) => {
+    const session = await apiFetch('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, password }),
     });
-    localStorage.setItem('campus_token', res.token);
-    localStorage.setItem('campus_user', JSON.stringify(res.user));
-    setUser(res.user);
+    const signedInUser = saveSession(session);
+    setUser(signedInUser);
+    setAuthError('');
+    return signedInUser;
+  };
+
+  const register = async (details) => {
+    const session = await apiFetch('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(details),
+    });
+    const registeredUser = saveSession(session);
+    setUser(registeredUser);
+    setAuthError('');
+    return registeredUser;
+  };
+
+  const changePassword = async (currentPassword, newPassword) => {
+    const result = await apiFetch('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    localStorage.setItem('campus_user', JSON.stringify(result.user));
+    setUser(result.user);
+    return result.user;
+  };
+
+  const logout = () => {
+    localStorage.removeItem('campus_token');
+    localStorage.removeItem('campus_user');
+    setUser(null);
+    setAuthError('');
   };
 
   useEffect(() => {
-    async function initAuth() {
-      try {
-        const users = await apiFetch('/auth/users');
-        setAvailableUsers(users);
+    let active = true;
 
-        const savedUser = localStorage.getItem('campus_user');
-        if (savedUser) {
-          setUser(JSON.parse(savedUser));
-        } else {
-          await loginAs('andrei.popescu@student.usv.ro');
-        }
-      } catch (err) {
-        console.error('Auth init failed:', err);
-      } finally {
+    async function restoreSession() {
+      const token = localStorage.getItem('campus_token');
+      if (!token) {
         setLoading(false);
+        return;
+      }
+
+      try {
+        const restoredUser = await apiFetch('/auth/me');
+        if (active) {
+          localStorage.setItem('campus_user', JSON.stringify(restoredUser));
+          setUser(restoredUser);
+        }
+      } catch (error) {
+        if (active && (error.status === 401 || error.status === 403)) {
+          localStorage.removeItem('campus_token');
+          localStorage.removeItem('campus_user');
+        } else if (active) {
+          setAuthError('Nu s-a putut valida sesiunea. Verifică dacă serverul este disponibil.');
+        }
+      } finally {
+        if (active) setLoading(false);
       }
     }
-    initAuth();
+
+    restoreSession();
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, availableUsers, loginAs, loading }}>
+    <AuthContext.Provider
+      value={{ user, loading, authError, login, register, changePassword, logout }}
+    >
       {children}
     </AuthContext.Provider>
   );
