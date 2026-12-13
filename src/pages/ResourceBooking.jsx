@@ -3,18 +3,48 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Check, Calendar, ChevronLeft, ChevronRight, Info, MapPin, X } from 'lucide-react';
 import { apiFetch } from '../api/client';
 
-const WEEK_DAYS = [
-  { label: 'Luni', dayNum: '26', date: '2026-10-26' },
-  { label: 'Marți', dayNum: '27', date: '2026-10-27' },
-  { label: 'Miercuri', dayNum: '28', date: '2026-10-28' },
-  { label: 'Joi', dayNum: '29', date: '2026-10-29' },
-  { label: 'Vineri', dayNum: '30', date: '2026-10-30' },
-  { label: 'Sâmbătă', dayNum: '31', date: '2026-10-31' },
-  { label: 'Duminică', dayNum: '1', date: '2026-11-01' },
-];
-
 const HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16];
 const MAX_BOOKING_HOURS = 4;
+
+function dateToIso(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function addDays(date, count) {
+  const result = new Date(date);
+  result.setDate(result.getDate() + count);
+  return result;
+}
+
+function getWeekStart(date) {
+  const result = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const daysSinceMonday = (result.getDay() + 6) % 7;
+  result.setDate(result.getDate() - daysSinceMonday);
+  return result;
+}
+
+function formatRoDate(dateStr, options) {
+  return new Intl.DateTimeFormat('ro-RO', options).format(new Date(`${dateStr}T12:00:00`));
+}
+
+function getCurrentTimeInRomania() {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Bucharest',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const part = (type) => parts.find((item) => item.type === type).value;
+  return {
+    date: `${part('year')}-${part('month')}-${part('day')}`,
+    hour: Number(part('hour')),
+  };
+}
 
 export default function ResourceBooking() {
   const { id } = useParams();
@@ -23,24 +53,62 @@ export default function ResourceBooking() {
   const [resource, setResource] = useState(null);
   const [occupiedSlots, setOccupiedSlots] = useState([]);
   const [selectedSlot, setSelectedSlot] = useState(null);
+  const [weekStart, setWeekStart] = useState(() => getWeekStart(new Date()));
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [loadedRange, setLoadedRange] = useState('');
+  const [loadedResourceId, setLoadedResourceId] = useState('');
+  const [currentTimeInRomania, setCurrentTimeInRomania] = useState(
+    getCurrentTimeInRomania
+  );
   const [purpose, setPurpose] = useState(
     'Antrenarea unui model de învățare automată pentru proiectul de disertație.'
   );
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null);
-
-  const loadData = async () => {
-    const [resData, slotsData] = await Promise.all([
-      apiFetch(`/resources/${id}`),
-      apiFetch(`/bookings/resource/${id}?startDate=2026-10-26&endDate=2026-11-01`),
-    ]);
-    setResource(resData);
-    setOccupiedSlots(slotsData);
-  };
+  const range = `${dateToIso(weekStart)}:${dateToIso(addDays(weekStart, 6))}`;
+  const weekDays = Array.from({ length: 7 }, (_, index) => {
+    const date = addDays(weekStart, index);
+    return {
+      date: dateToIso(date),
+      label: formatRoDate(dateToIso(date), { weekday: 'long' }),
+      dayNum: String(date.getDate()),
+      isWeekend: date.getDay() === 0 || date.getDay() === 6,
+    };
+  });
+  const currentWeekStart = getWeekStart(
+    new Date(`${currentTimeInRomania.date}T12:00:00`)
+  );
 
   useEffect(() => {
-    loadData();
-  }, [id]);
+    const timer = setInterval(
+      () => setCurrentTimeInRomania(getCurrentTimeInRomania()),
+      60_000
+    );
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const [startDate, endDate] = range.split(':');
+    Promise.all([
+      apiFetch(`/resources/${id}`),
+      apiFetch(`/bookings/resource/${id}?startDate=${startDate}&endDate=${endDate}`),
+    ])
+      .then(([resourceData, slotsData]) => {
+        if (!active) return;
+        setResource(resourceData);
+        setOccupiedSlots(slotsData);
+        setSelectedSlot(null);
+        setLoadedRange(range);
+        setLoadedResourceId(id);
+      })
+      .catch((error) => {
+        if (active) setFeedback({ message: error.message, isError: true });
+      });
+    return () => {
+      active = false;
+    };
+  }, [id, range, refreshKey]);
 
   const isOccupied = (date, hour) => {
     return occupiedSlots.some(
@@ -80,27 +148,32 @@ export default function ResourceBooking() {
           purpose,
         }),
       });
-      await loadData();
       setSelectedSlot(null);
+      setLoadedRange('');
+      setRefreshKey((current) => current + 1);
       setFeedback(
-        created.status === 'PENDING'
-          ? 'Cererea a fost trimisă spre aprobarea administratorului.'
-          : 'Rezervarea a fost confirmată cu succes!'
+        {
+          message:
+            created.status === 'PENDING'
+              ? 'Cererea a fost trimisă spre aprobarea administratorului.'
+              : 'Rezervarea a fost confirmată cu succes!',
+          isError: false,
+        }
       );
     } catch (err) {
-      setFeedback(err.message);
+      setFeedback({ message: err.message, isError: true });
     } finally {
       setSubmitting(false);
     }
   };
 
-  if (!resource) return <div className="text-sm text-slate-500">Se încarcă detaliile resursei...</div>;
-
-  const formatRoDate = (dateStr) => {
-    if (!dateStr) return '';
-    const [, m, d] = dateStr.split('-');
-    return `${parseInt(d, 10)} ${m === '11' ? 'noiembrie' : 'octombrie'} 2026`;
-  };
+  if (!resource) {
+    return (
+      <div role={feedback?.isError ? 'alert' : undefined} className="text-sm text-slate-500">
+        {feedback?.message || 'Se încarcă detaliile resursei...'}
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-6xl mx-auto">
@@ -166,7 +239,14 @@ export default function ResourceBooking() {
 
               <p className="text-xs text-slate-600 mt-3 leading-relaxed">
                 Confirmă rezervarea pentru data{' '}
-                <strong className="text-slate-900">{formatRoDate(selectedSlot.date)}</strong>, ora{' '}
+                <strong className="text-slate-900">
+                  {formatRoDate(selectedSlot.date, {
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric',
+                  })}
+                </strong>
+                , ora{' '}
                 <strong className="text-slate-900">
                   {String(selectedSlot.hour).padStart(2, '0')}:00–
                   {String(selectedSlot.hour + selectedSlot.duration).padStart(2, '0')}:00
@@ -235,14 +315,23 @@ export default function ResourceBooking() {
           )}
 
           {feedback && (
-            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between">
-              <span>{feedback}</span>
-              <button
-                onClick={() => navigate('/rezervarile-mele')}
-                className="font-bold underline ml-2"
-              >
-                Vezi rezervări
-              </button>
+            <div
+              role={feedback.isError ? 'alert' : 'status'}
+              className={`p-4 rounded-xl border text-xs flex items-center justify-between ${
+                feedback.isError
+                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                  : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              }`}
+            >
+              <span>{feedback.message}</span>
+              {!feedback.isError && (
+                <button
+                  onClick={() => navigate('/rezervarile-mele')}
+                  className="font-bold underline ml-2"
+                >
+                  Vezi rezervări
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -251,7 +340,8 @@ export default function ResourceBooking() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                26 octombrie – 1 noiembrie 2026
+                {formatRoDate(weekDays[0].date, { day: 'numeric', month: 'long' })} –{' '}
+                {formatRoDate(weekDays[6].date, { day: 'numeric', month: 'long', year: 'numeric' })}
               </h2>
               <p className="text-xs text-slate-400">
                 Program de rezervare • ora locală a României
@@ -259,10 +349,29 @@ export default function ResourceBooking() {
             </div>
 
             <div className="flex items-center gap-1.5">
-              <button className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">
+              <button
+                type="button"
+                aria-label="Săptămâna precedentă"
+                disabled={weekStart <= currentWeekStart}
+                onClick={() => {
+                  setWeekStart((current) => addDays(current, -7));
+                  setSelectedSlot(null);
+                  setLoadedRange('');
+                }}
+                className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-40"
+              >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-              <button className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">
+              <button
+                type="button"
+                aria-label="Săptămâna următoare"
+                onClick={() => {
+                  setWeekStart((current) => addDays(current, 7));
+                  setSelectedSlot(null);
+                  setLoadedRange('');
+                }}
+                className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50"
+              >
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
@@ -287,7 +396,7 @@ export default function ResourceBooking() {
             <div className="min-w-[600px]">
               <div className="grid grid-cols-8 gap-2 mb-3 text-center">
                 <div />
-                {WEEK_DAYS.map((day) => {
+                {weekDays.map((day) => {
                   const isActiveDay = selectedSlot?.date === day.date;
                   return (
                     <div key={day.date} className="flex flex-col items-center">
@@ -313,20 +422,44 @@ export default function ResourceBooking() {
                       {hour}:00
                     </div>
 
-                    {WEEK_DAYS.map((day) => {
-                      const isWeekend = day.label === 'Sâmbătă' || day.label === 'Duminică';
+                    {weekDays.map((day) => {
                       const occupied = isOccupied(day.date, hour);
                       const selected =
                         selectedSlot?.date === day.date &&
                         hour >= selectedSlot.hour &&
                         hour < selectedSlot.hour + selectedSlot.duration;
 
-                      if (isWeekend) {
+                      if (day.isWeekend) {
                         return (
                           <div
                             key={day.date}
                             className="h-9 rounded-lg bg-slate-100 border border-slate-200/50"
                           />
+                        );
+                      }
+
+                      if (loadedRange !== range || loadedResourceId !== id) {
+                        return (
+                          <div
+                            key={day.date}
+                            className="h-9 rounded-lg bg-slate-100 animate-pulse"
+                            aria-label="Se încarcă disponibilitatea"
+                          />
+                        );
+                      }
+
+                      const inPast =
+                        day.date < currentTimeInRomania.date ||
+                        (day.date === currentTimeInRomania.date &&
+                          hour <= currentTimeInRomania.hour);
+                      if (inPast) {
+                        return (
+                          <div
+                            key={day.date}
+                            className="h-9 rounded-lg bg-slate-100 text-slate-400 text-[10px] flex items-center justify-center select-none"
+                          >
+                            Trecut
+                          </div>
                         );
                       }
 

@@ -10,6 +10,7 @@ import {
   Database,
   HelpCircle,
   ArrowRight,
+  Users,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -27,6 +28,7 @@ export default function Sidebar() {
     { to: '/admin/cereri', label: 'Cereri în așteptare', icon: Inbox },
     { to: '/', label: 'Toate resursele', icon: Layers },
     { to: '/admin/resurse', label: 'Gestionare resurse', icon: Database },
+    { to: '/admin/utilizatori', label: 'Conturi utilizator', icon: Users },
     { to: '/admin/istoric', label: 'Istoric', icon: History },
   ];
 

@@ -8,14 +8,26 @@ export async function apiFetch(endpoint, options = {}) {
     ...options.headers,
   };
 
-  const response = await fetch(`${API_URL}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  let response;
+  try {
+    response = await fetch(`${API_URL}${endpoint}`, {
+      ...options,
+      headers,
+    });
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(
+        `Nu se poate contacta API-ul la ${API_URL}. Verifică dacă backend-ul rulează și dacă adresa este accesibilă din browser.`
+      );
+    }
+    throw error;
+  }
 
   const data = await response.json();
   if (!response.ok) {
-    throw new Error(data.error || 'A apărut o eroare de rețea.');
+    const error = new Error(data.error || 'A apărut o eroare de rețea.');
+    error.status = response.status;
+    throw error;
   }
   return data;
 }

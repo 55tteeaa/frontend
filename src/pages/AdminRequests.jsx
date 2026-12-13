@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Inbox, Layers, Calendar, Check, X, Mail, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Inbox, Layers, Calendar, Check, X } from 'lucide-react';
 import { apiFetch } from '../api/client';
 
 export default function AdminRequests({ mode = 'PENDING' }) {
@@ -11,28 +11,56 @@ export default function AdminRequests({ mode = 'PENDING' }) {
     nextBooking: null,
   });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [processingId, setProcessingId] = useState('');
 
   const loadRequests = async () => {
     setLoading(true);
+    setError('');
     try {
       const data = await apiFetch(`/bookings/admin?status=${mode}`);
       setRequests(data.requests);
       setStats(data.stats);
+    } catch (loadError) {
+      setError(loadError.message);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadRequests();
+    let active = true;
+    apiFetch(`/bookings/admin?status=${mode}`)
+      .then((data) => {
+        if (!active) return;
+        setRequests(data.requests);
+        setStats(data.stats);
+      })
+      .catch((loadError) => {
+        if (active) setError(loadError.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [mode]);
 
   const handleDecision = async (id, status) => {
-    await apiFetch(`/bookings/${id}/status`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status }),
-    });
-    loadRequests();
+    setProcessingId(id);
+    setError('');
+    try {
+      await apiFetch(`/bookings/${id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      await loadRequests();
+    } catch (actionError) {
+      setError(actionError.message);
+    } finally {
+      setProcessingId('');
+    }
   };
 
   const getInitials = (name) =>
@@ -43,11 +71,14 @@ export default function AdminRequests({ mode = 'PENDING' }) {
       .slice(0, 2)
       .toUpperCase();
 
-  const formatRoDate = (dateStr) => {
-    if (!dateStr) return '';
-    const [, m, d] = dateStr.split('-');
-    return `${parseInt(d, 10)} ${m === '11' ? 'noiembrie' : 'octombrie'} 2026`;
-  };
+  const nextBooking = stats.nextBooking;
+  const formatRoDate = (dateStr) =>
+    new Intl.DateTimeFormat('ro-RO', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }).format(new Date(`${dateStr}T12:00:00`));
 
   return (
     <div className="max-w-6xl mx-auto">
@@ -93,11 +124,15 @@ export default function AdminRequests({ mode = 'PENDING' }) {
             <Calendar className="w-5 h-5" />
           </div>
           <div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-bold text-slate-900">27 oct.</span>
-              <span className="text-sm font-semibold text-slate-700">Următoarea rezervare</span>
+            <div className="text-sm font-semibold text-slate-900">Următoarea rezervare</div>
+            <div className="mt-1 text-xs text-slate-500">
+              {nextBooking ? formatRoDate(nextBooking.date) : 'Nu există rezervări viitoare.'}
             </div>
-            <div className="text-xs text-slate-400">Marți, de la ora 09:00</div>
+            {nextBooking && (
+              <div className="text-xs text-slate-400">
+                {nextBooking.resource.name} · {String(nextBooking.startHour).padStart(2, '0')}:00
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -110,8 +145,12 @@ export default function AdminRequests({ mode = 'PENDING' }) {
               {requests.length} {mode === 'HISTORY' ? 'în istoric' : 'în așteptare'}
             </span>
           </div>
-          <span className="text-xs text-slate-400">Actualizat astăzi, 26 octombrie • 08:30</span>
+          <span className="text-xs text-slate-400">
+            {mode === 'HISTORY' ? 'Cereri soluționate' : 'Necesită analiză'}
+          </span>
         </div>
+
+        {error && <p role="alert" className="px-6 pt-4 text-sm text-rose-700">{error}</p>}
 
         {loading ? (
           <div className="p-6 text-sm text-slate-500">Se încarcă solicitările...</div>
@@ -163,13 +202,15 @@ export default function AdminRequests({ mode = 'PENDING' }) {
                         <div className="flex items-center gap-2">
                           <button
                             onClick={() => handleDecision(req.id, 'APPROVED')}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1D1464] hover:bg-[#2A1E85] text-white text-xs font-semibold transition"
+                            disabled={processingId === req.id}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1D1464] hover:bg-[#2A1E85] text-white text-xs font-semibold transition disabled:opacity-50"
                           >
                             <Check className="w-3.5 h-3.5" /> Aprobă
                           </button>
                           <button
                             onClick={() => handleDecision(req.id, 'REJECTED')}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-rose-50 hover:border-rose-200 text-rose-600 text-xs font-semibold transition"
+                            disabled={processingId === req.id}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-rose-50 hover:border-rose-200 text-rose-600 text-xs font-semibold transition disabled:opacity-50"
                           >
                             <X className="w-3.5 h-3.5" /> Respinge
                           </button>
@@ -179,10 +220,16 @@ export default function AdminRequests({ mode = 'PENDING' }) {
                           className={`px-2.5 py-1 rounded-full text-xs font-semibold ${
                             req.status === 'APPROVED'
                               ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-rose-50 text-rose-700'
+                              : req.status === 'CANCELLED'
+                                ? 'bg-slate-100 text-slate-600'
+                                : 'bg-rose-50 text-rose-700'
                           }`}
                         >
-                          {req.status === 'APPROVED' ? 'Aprobată' : 'Respinsă'}
+                          {req.status === 'APPROVED'
+                            ? 'Aprobată'
+                            : req.status === 'CANCELLED'
+                              ? 'Anulată'
+                              : 'Respinsă'}
                         </span>
                       )}
                     </td>
@@ -197,17 +244,11 @@ export default function AdminRequests({ mode = 'PENDING' }) {
           <span>
             Se afișează {requests.length} din {requests.length} cereri
           </span>
-          <div className="flex items-center gap-2">
-            <ChevronLeft className="w-3.5 h-3.5" />
-            <span>Pagina 1 din 1</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </div>
         </div>
       </div>
 
       <div className="mt-5 flex items-center gap-2 text-xs text-slate-500">
-        <Mail className="w-4 h-4 text-slate-400" />
-        <span>Studenții primesc o notificare prin e-mail după aprobarea sau respingerea cererii.</span>
+        <span>Studenții pot verifica statusul actualizat în pagina „Rezervările mele”.</span>
       </div>
     </div>
   );

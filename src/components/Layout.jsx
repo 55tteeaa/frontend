@@ -5,15 +5,9 @@ import Sidebar from './Sidebar';
 import { useAuth } from '../context/AuthContext';
 
 export default function Layout({ children, theme, onThemeChange }) {
-  const { user, availableUsers, loginAs } = useAuth();
+  const { user, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const navigate = useNavigate();
-
-  const handleSwitchUser = async (targetUser) => {
-    await loginAs(targetUser.email);
-    setMenuOpen(false);
-    navigate(targetUser.role === 'ADMIN' ? '/admin/cereri' : '/');
-  };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8F9FC]">
@@ -71,23 +65,21 @@ export default function Layout({ children, theme, onThemeChange }) {
 
           {menuOpen && (
             <div className="absolute right-0 top-14 w-72 bg-white border border-slate-200 rounded-xl shadow-lg py-2 z-50">
-              <div className="px-3 py-1.5 text-[11px] font-semibold text-slate-400 uppercase">
-                Schimbă rolul (Demo Echipă)
+              <div className="px-3 py-2 text-xs text-slate-500">
+                Conectat ca <span className="font-semibold text-slate-800">{user?.email}</span>
               </div>
-              {availableUsers.map((u) => (
+              <div className="mt-2 border-t border-slate-100 pt-2">
                 <button
-                  key={u.id}
-                  onClick={() => handleSwitchUser(u)}
-                  className={`w-full text-left px-3 py-2 text-sm hover:bg-slate-50 flex flex-col ${
-                    user?.id === u.id ? 'bg-[#EEF0FF]/60 font-semibold text-[#1D1464]' : 'text-slate-700'
-                  }`}
+                  onClick={() => {
+                    logout();
+                    setMenuOpen(false);
+                    navigate('/login', { replace: true });
+                  }}
+                  className="w-full px-3 py-2 text-left text-sm font-medium text-rose-700 hover:bg-rose-50"
                 >
-                  <span>{u.name}</span>
-                  <span className="text-xs text-slate-500">
-                    {u.role === 'ADMIN' ? 'Administrator resurse' : `Student • ${u.department}`}
-                  </span>
+                  Deconectare
                 </button>
-              ))}
+              </div>
             </div>
           )}
         </div>
